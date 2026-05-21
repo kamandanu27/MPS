@@ -1,0 +1,34 @@
+Dummy inserted.
+
+Executing Query:
+
+    SELECT
+        j1.id, j1.no_faktur, j1.tgl, j1.memo, j1.debit, j1.kredit,
+        da_utama.nama_akun AS nama_akun_utama,
+        MAX(da_lawan.nama_akun) AS nama_akun_lawan
+    FROM jurnal j1
+    JOIN daftar_akun da_utama ON j1.id_akun = da_utama.id
+    LEFT JOIN jurnal j2 ON j2.no_faktur = j1.no_faktur 
+        AND j2.id != j1.id 
+        AND (j2.mode = '' OR j2.mode IS NULL)
+    LEFT JOIN daftar_akun da_lawan ON j2.id_akun = da_lawan.id
+    WHERE j1.mode = 'Pengeluaran'
+    AND (j1.is_deleted = 0 OR j1.is_deleted IS NULL)
+    AND (j1.id_cabang = '1' OR j1.id_cabang IS NULL OR j1.id_cabang = '')
+    GROUP BY j1.id, j1.no_faktur, j1.tgl, j1.memo, j1.debit, j1.kredit, da_utama.nama_akun
+    ORDER BY j1.id DESC
+
+
+Array
+(
+    [id] => 6a0c14be6e81a
+    [no_faktur] => PN.26.05.9999
+    [tgl] => 2026-05-19
+    [memo] => 
+    [debit] => 0
+    [kredit] => 5000
+    [nama_akun_utama] => Bank
+    [nama_akun_lawan] => Persediaan Barang Dagang
+)
+
+Total rows returned: 1
