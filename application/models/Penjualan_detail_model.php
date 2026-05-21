@@ -71,11 +71,14 @@ class Penjualan_detail_model extends CI_Model {
 		if (!isset($data['uuid'])) {
 			$data['uuid'] = $data['id'];
 		}
-		if (!isset($data['sync_status'])) {
-			$data['sync_status'] = 'pending';
-		}
-		$this->db->insert('penjualan_detail', $data);
-	}
+        if (!isset($data['sync_status'])) {
+            $data['sync_status'] = 'pending';
+        }
+        if (!isset($data['id_cabang'])) {
+            $data['id_cabang'] = $this->session->userdata('id_cabang');
+        }
+        $this->db->insert('penjualan_detail', $data);
+    }
 
 	public function update($data, $id)
 	{
