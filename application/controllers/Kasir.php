@@ -20,13 +20,20 @@ class Kasir extends CI_Controller
         $this->load->model('Audit_model');
         $this->load->helper('tgl_indo');
         $this->load->helper('rupiah');
+        $this->load->helper('sync');
         $this->load->helper('alert'); // helper notifikasi swal
+    }
+
+    private function cart_id()
+    {
+        $user_id = $this->session->userdata('user_id');
+        return $user_id ?: session_id();
     }
 
     public function index()
     {
         // cek_shift_buka(); // Removed shift system
-        $this->db->where('id_penjualan', '0')->delete('penjualan_detail');
+        $this->db->where('id_penjualan', $this->cart_id())->delete('penjualan_detail');
         $data = [
             'pengaturan' => $this->Pengaturan_model->get_data(),
             'judul' => $this->Pengaturan_model->get_data()->nama_toko,
@@ -133,7 +140,8 @@ class Kasir extends CI_Controller
 
     public function ajax_detail()
     {
-        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = '0'")->result();
+        $cart_id = $this->cart_id();
+        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->result();
         $data = [];
         $no = 0;
         foreach ($list as $k) {
@@ -226,7 +234,7 @@ class Kasir extends CI_Controller
         // Cek apakah item sudah ada di keranjang dengan satuan yang SAMA
         $cek = $this->Penjualan_detail_model->tabel(
             "penjualan_detail.id_barang = '$id_barang'" .
-            " AND penjualan_detail.id_penjualan = '0'" .
+            " AND penjualan_detail.id_penjualan = " . $this->db->escape($this->cart_id()) .
             ' AND penjualan_detail.satuan = "' . $this->db->escape_str($satuan) . '"'
         )->row_array();
 
@@ -247,7 +255,7 @@ class Kasir extends CI_Controller
             // Insert baru dengan satuan dan konversi
             $this->Penjualan_detail_model->insert([
                 'id_barang'    => $id_barang,
-                'id_penjualan' => '0',
+                'id_penjualan' => $this->cart_id(),
                 'satuan'       => $satuan,
                 'konversi'     => $konversi,
                 'qty'          => $qty,
@@ -260,7 +268,7 @@ class Kasir extends CI_Controller
             // Update qty pada baris yang sudah ada
             $this->Penjualan_detail_model->addqty([
                 'id_barang'    => $id_barang,
-                'id_penjualan' => '0',
+                'id_penjualan' => $this->cart_id(),
                 'satuan'       => $satuan,
                 'qty'          => $cek['qty'] + $qty,
                 'harga'        => $harga_1,
@@ -283,16 +291,19 @@ class Kasir extends CI_Controller
         $qty_baru = $this->input->post('qty_modal');
 
         // Cek data di keranjang
-        $cek = $this->Penjualan_detail_model->tabel("penjualan_detail.id = '$id_modal'")->row_array();
-        if ($cek) {
-            // Cek Stok Tersedia
-            $barang_stok = $this->Barang_model->detail($cek['id_barang'])->row_array();
-            $stok_tersedia = (int) ($barang_stok['stok_real'] ?? 0);
+        $cek = $this->Penjualan_detail_model->tabel("penjualan_detail.id = " . $this->db->escape($id_modal) . " AND penjualan_detail.id_penjualan = " . $this->db->escape($this->cart_id()))->row_array();
+        if (!$cek) {
+            echo json_encode(['status' => false, 'message' => 'Barang tidak ditemukan di keranjang']);
+            return;
+        }
 
-            if ($qty_baru > $stok_tersedia) {
-                echo json_encode(['status' => false, 'message' => 'Stok tidak cukup! Tersedia: ' . $stok_tersedia]);
-                return;
-            }
+        // Cek Stok Tersedia
+        $barang_stok = $this->Barang_model->detail($cek['id_barang'])->row_array();
+        $stok_tersedia = (int) ($barang_stok['stok_real'] ?? 0);
+
+        if ($qty_baru > $stok_tersedia) {
+            echo json_encode(['status' => false, 'message' => 'Stok tidak cukup! Tersedia: ' . $stok_tersedia]);
+            return;
         }
 
         $pattern = array(',', '_', '%');
@@ -412,7 +423,7 @@ class Kasir extends CI_Controller
 
     public function ajax_delete_barang($id)
     {
-        $this->Penjualan_detail_model->delete_barang($id);
+        $this->Penjualan_detail_model->delete_barang($id, $this->cart_id());
         echo json_encode(['status' => true]);
     }
 
@@ -458,7 +469,8 @@ class Kasir extends CI_Controller
     /** Returns current cart items as clean JSON, including all satuan options per item */
     public function ajax_detail_json()
     {
-        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = '0'")->result();
+        $cart_id = $this->cart_id();
+        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->result();
         $items    = [];
         $subtotal = 0;
 
@@ -543,7 +555,9 @@ class Kasir extends CI_Controller
             $harga    = (int) $ps['harga_jual'];
         }
 
-        $this->db->where('id', $id)->update('penjualan_detail', [
+        $this->db->where('id', $id);
+        $this->db->where('id_penjualan', $this->cart_id());
+        $this->db->update('penjualan_detail', [
             'satuan'   => $satuan,
             'konversi' => $konversi,
             'harga'    => $harga,
@@ -558,7 +572,9 @@ class Kasir extends CI_Controller
         $id  = $this->input->post('id');
         $qty = (int) $this->input->post('qty');
         if ($qty < 1) $qty = 1;
-        $this->db->where('id', $id)->update('penjualan_detail', ['qty' => $qty]);
+        $this->db->where('id', $id);
+        $this->db->where('id_penjualan', $this->cart_id());
+        $this->db->update('penjualan_detail', ['qty' => $qty]);
         if (ob_get_length()) ob_clean();
         echo json_encode(['status' => true]);
     }
@@ -573,7 +589,7 @@ class Kasir extends CI_Controller
     /** Clear all items from cart (id_penjualan = 0) */
     public function clear_cart()
     {
-        $this->db->where('id_penjualan', '0')->delete('penjualan_detail');
+        $this->db->where('id_penjualan', $this->cart_id())->delete('penjualan_detail');
         if (ob_get_length()) ob_clean();
         echo json_encode(['status' => true]);
     }
@@ -619,7 +635,8 @@ class Kasir extends CI_Controller
 
     public function total_barang()
     {
-        $penjualan = $this->Penjualan_detail_model->sum("penjualan_detail.id_penjualan = '0'")->row_array();
+        $cart_id = $this->cart_id();
+        $penjualan = $this->Penjualan_detail_model->sum("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->row_array();
         $total_num = $penjualan['total'] ?? 0;
         $total_rp = rupiah($total_num);
         
@@ -659,24 +676,31 @@ class Kasir extends CI_Controller
         $id_pelanggan = $this->input->post('id_pelanggan');
         $pel_data = $this->Pelanggan_model->detail($id_pelanggan)->row();
         $nama_pelanggan = $pel_data ? $pel_data->nama_pelanggan : 'Umum';
-        $no_faktur = $this->input->post('no_faktur');
+        $no_faktur = $this->Penjualan_model->get_no_faktur();
+        $id_penjualan = generate_uuid();
         $reff_text = 'Penjualan (' . $nama_pelanggan . ') #' . $no_faktur;
 
         $dibayar = $this->input->post('dibayar') !== null ? (int)$this->input->post('dibayar') : 0;
         $kembali = $this->input->post('kembali') !== null ? (int)$this->input->post('kembali') : 0;
 
-        $penjualan = $this->Penjualan_detail_model->sum("penjualan_detail.id_penjualan = '0'")->row_array();
+        $cart_id = $this->cart_id();
+        $penjualan = $this->Penjualan_detail_model->sum("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->row_array();
         if ($penjualan['total'] == null) {
             $total = 0;
         } else {
             $total = $penjualan['total'];
         }
 
-        $penjualan_hpp = $this->Penjualan_detail_model->sumhpp("penjualan_detail.id_penjualan = '0'")->row_array();
+        $penjualan_hpp = $this->Penjualan_detail_model->sumhpp("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->row_array();
         if ($penjualan_hpp['total'] == null) {
             $total_hpp = 0;
         } else {
             $total_hpp = $penjualan_hpp['total'];
+        }
+
+        if ($total <= 0) {
+            echo json_encode(['status' => false, 'message' => 'Keranjang kosong']);
+            return;
         }
 
         $diskon = (int) $this->input->post('diskon_clean');
@@ -685,7 +709,8 @@ class Kasir extends CI_Controller
         if ($this->input->post('metode') == 'Kredit') {
             //debit piutang usaha id_akun 4 / 1003
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'id' => $id_penjualan,
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_net,
@@ -702,7 +727,7 @@ class Kasir extends CI_Controller
 
             //Kredit penjualan id_akun 9 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total, // Menggunakan harga Gross
@@ -714,7 +739,7 @@ class Kasir extends CI_Controller
             //Debit diskon penjualan id_akun 11 / 1004 (Jika ada diskon)
             if ($diskon > 0) {
                 $data = [
-                    'no_faktur' => $this->input->post('no_faktur'),
+                    'no_faktur' => $no_faktur,
                     'tgl' => $this->input->post('tgl'),
                     'id_mitra' => $this->input->post('id_pelanggan'),
                     'debit' => $diskon,
@@ -727,7 +752,7 @@ class Kasir extends CI_Controller
 
             //debit hpp id_akun 20 / 1004
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_hpp,
@@ -741,7 +766,7 @@ class Kasir extends CI_Controller
 
             //Kredit persediaan barang id_akun 5 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total_hpp,
@@ -753,7 +778,8 @@ class Kasir extends CI_Controller
         } elseif ($this->input->post('metode') == 'Transfer') {
             //debit Bank id_akun 3 / 1004
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'id' => $id_penjualan,
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_net,
@@ -768,7 +794,7 @@ class Kasir extends CI_Controller
 
             //Kredit penjualan id_akun 9 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total, // Menggunakan harga Gross
@@ -780,7 +806,7 @@ class Kasir extends CI_Controller
             //Debit diskon penjualan id_akun 11 / 1004 (Jika ada diskon)
             if ($diskon > 0) {
                 $data = [
-                    'no_faktur' => $this->input->post('no_faktur'),
+                    'no_faktur' => $no_faktur,
                     'tgl' => $this->input->post('tgl'),
                     'id_mitra' => $this->input->post('id_pelanggan'),
                     'debit' => $diskon,
@@ -793,7 +819,7 @@ class Kasir extends CI_Controller
 
             //debit hpp id_akun 20 / 1004
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_hpp,
@@ -807,7 +833,7 @@ class Kasir extends CI_Controller
 
             //Kredit persediaan barang id_akun 5 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total_hpp,
@@ -818,7 +844,8 @@ class Kasir extends CI_Controller
         } else {
             //debit kas id_akun 2 / 1004
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'id' => $id_penjualan,
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_net,
@@ -835,7 +862,7 @@ class Kasir extends CI_Controller
 
             //Kredit penjualan id_akun 9 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total, // Menggunakan harga Gross
@@ -847,7 +874,7 @@ class Kasir extends CI_Controller
             //Debit diskon penjualan id_akun 11 / 1004 (Jika ada diskon)
             if ($diskon > 0) {
                 $data = [
-                    'no_faktur' => $this->input->post('no_faktur'),
+                    'no_faktur' => $no_faktur,
                     'tgl' => $this->input->post('tgl'),
                     'id_mitra' => $this->input->post('id_pelanggan'),
                     'debit' => $diskon,
@@ -861,7 +888,7 @@ class Kasir extends CI_Controller
 
             //debit hpp id_akun 20 / 1004
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'debit' => $total_hpp,
@@ -875,7 +902,7 @@ class Kasir extends CI_Controller
 
             //Kredit persediaan barang id_akun 5 / 1001
             $data = [
-                'no_faktur' => $this->input->post('no_faktur'),
+                'no_faktur' => $no_faktur,
                 'tgl' => $this->input->post('tgl'),
                 'id_mitra' => $this->input->post('id_pelanggan'),
                 'kredit' => $total_hpp,
@@ -886,7 +913,7 @@ class Kasir extends CI_Controller
         }
 
         //update stok
-        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = '0'")->result();
+        $list = $this->Penjualan_detail_model->tabel("penjualan_detail.id_penjualan = " . $this->db->escape($cart_id))->result();
         foreach ($list as $l) {
             $jumlah = $l->qty * $l->konversi;
             $set_hpp = $l->harga / $l->konversi;
@@ -906,22 +933,19 @@ class Kasir extends CI_Controller
 
         }
 
-        //ubah id Penjualan detail beli
-        $penjualan = $this->Penjualan_model->tabel('jurnal.no_faktur = "' . $this->input->post('no_faktur') . '" and jurnal.mode = "Penjualan"')->row_array();
         $data = [
-            'id_penjualan' => $penjualan['id']
+            'id_penjualan' => $id_penjualan
         ];
-        $this->Penjualan_detail_model->update_idpenjualan($data);
+        $this->Penjualan_detail_model->update_idpenjualan($data, $cart_id);
 
-        $id_penjualan = $penjualan['id'];
         $pelanggan = $this->Pelanggan_model->detail($this->input->post('id_pelanggan'))->row();
         $nama_pelanggan = $pelanggan ? $pelanggan->nama_pelanggan : 'Umum';
 
-        $this->Audit_model->log('Tambah Penjualan', 'jurnal', $id_penjualan, 'Menambah penjualan baru senilai Rp. ' . rupiah($total_net) . ' ke pelanggan ' . $nama_pelanggan . ' (No Faktur: ' . $this->input->post('no_faktur') . ')');
+        $this->Audit_model->log('Tambah Penjualan', 'jurnal', $id_penjualan, 'Menambah penjualan baru senilai Rp. ' . rupiah($total_net) . ' ke pelanggan ' . $nama_pelanggan . ' (No Faktur: ' . $no_faktur . ')');
 
         if (ob_get_length())
             ob_clean();
-        echo json_encode(['status' => true, 'no_faktur' => $this->input->post('no_faktur')]);
+        echo json_encode(['status' => true, 'no_faktur' => $no_faktur]);
 
     }
 
